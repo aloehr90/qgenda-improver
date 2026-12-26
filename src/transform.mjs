@@ -50,12 +50,40 @@ export function findRule(summary, config) {
   return null;
 }
 
+const TIME_ZONE = "America/Boise";
+
+// The hours written in a shift name: "N N-7p 7p-3a [Loehr]" -> { start: "7p", end: "3a" }, or null.
+function namedHours(summary) {
+  const m = /\b(\d{1,2}(?::\d{2})?[ap])-(\d{1,2}(?::\d{2})?[ap])\b/.exec(summary.replace(/\s*\[[^\]]*\]\s*$/, ""));
+  return m && { start: m[1], end: m[2] };
+}
+
+// Local time of day in the shift-name style: 7:00 PM -> "7p", 2:30 PM -> "2:30p".
+function shortTime(d) {
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone: TIME_ZONE, hour: "numeric", minute: "2-digit", hour12: true }).formatToParts(d);
+  const get = (type) => parts.find((p) => p.type === type).value;
+  const minute = get("minute");
+  return `${get("hour")}${minute === "00" ? "" : `:${minute}`}${get("dayPeriod")[0].toLowerCase()}`;
+}
+
+// "07:00p" and "7p" are the same time.
+const normalizeTime = (t) => t.replace(/^0(?=\d)/, "").replace(":00", "");
+
+/**
+ * Shift starts are sometimes moved for coverage without the shift being renamed. If the scheduled
+ * start disagrees with the name, returns { named, actual }, each { start, end }; otherwise null.
+ */
+export function findTimeChange(summary, start, end) {
+  const named = namedHours(summary);
+  if (!named || !start || shortTime(start) === normalizeTime(named.start)) return null;
+  return { named, actual: { start: shortTime(start), end: end ? shortTime(end) : named.end } };
+}
+
 // "N N-7p 7p-3a [Loehr]" -> "Nampa 7p-3a". Falls back to the original minus the "[Name]" suffix.
-export function shortTitle(summary, site, rule) {
-  const clean = summary.replace(/\s*\[[^\]]*\]\s*$/, "");
-  const hours = /\b(\d{1,2}(?::\d{2})?[ap])-(\d{1,2}(?::\d{2})?[ap])\b/.exec(clean);
-  if (!hours) return clean;
-  return `${rule.label ?? site.short} ${hours[1]}-${hours[2]}`;
+// Pass hours to override the ones in the name.
+export function shortTitle(summary, site, rule, hours = namedHours(summary)) {
+  if (!hours) return summary.replace(/\s*\[[^\]]*\]\s*$/, "");
+  return `${rule.label ?? site.short} ${hours.start}-${hours.end}`;
 }
 
 /**
@@ -100,9 +128,11 @@ function processEvent(props, config, { earlyMinutes, travel, alertMinutes, onlyA
   const { site, rule } = found;
 
   const early = rule.noEarly ? 0 : earlyMinutes;
-  const title = shortTitle(summary, site, rule);
+  const endRaw = get("DTEND");
+  const change = findTimeChange(summary, start, endRaw ? parseUtc(endRaw) : null);
+  const title = change ? `⚠️ ${shortTitle(summary, site, rule, change.actual)}` : shortTitle(summary, site, rule);
   const hhmm = (d) =>
-    d.toLocaleTimeString("en-US", { timeZone: "America/Boise", hour: "numeric", minute: "2-digit" });
+    d.toLocaleTimeString("en-US", { timeZone: TIME_ZONE, hour: "numeric", minute: "2-digit" });
 
   // Drop what we replace, then re-add it below.
   let result = props.filter(
@@ -111,6 +141,7 @@ function processEvent(props, config, { earlyMinutes, travel, alertMinutes, onlyA
   );
 
   const notes = [];
+  if (change) notes.push(`⚠️ Start time differs from shift name: name says ${change.named.start}, QGenda has it starting at ${change.actual.start}. Using ${change.actual.start}.`);
   if (early > 0 && start) notes.push(`Shift starts ${hhmm(start)} (arrive ${early} min early)`);
   if (title !== summary) notes.push(`QGenda: ${summary}`);
 
