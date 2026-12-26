@@ -4,6 +4,9 @@ Re-publishes a QGenda iCal subscription with each shift's hospital location, coo
 Apple travel-time flag added, so iOS can show "Time to Leave". An optional "arrive early"
 offset moves the event start earlier (the real shift time is kept in the notes).
 
+If a shift's scheduled start doesn't match the hours in its name (e.g. moved for coverage), the
+scheduled time is used, the title is marked with ⚠️, and the notes say what differed.
+
 - `src/transform.mjs`: the ICS transform (pure, no I/O)
 - `src/sites.json`: sites, addresses, coordinates and the title-matching rules. Edit this to add sites.
 - `worker/`: Cloudflare Worker serving `/cal?k=<qgenda key>&early=<min>&travel=0|1`
